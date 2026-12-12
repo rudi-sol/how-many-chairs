@@ -17,6 +17,11 @@ person and that all choices are shown. It does not reconstruct top-three
 rankings, weighted survey results or percentages of respondents who could
 choose multiple answers.
 
+**Check a reported headcount.** A report says 69 people answered and prints 14%, 14%, 72%.
+Each figure alone is a possible share of 69: ten people, ten people, fifty people. Together
+they need 70. In the page, enter 69 as both the fewest and the most possible voters and choose
+nearest rounding: no tally fits. Checking each number separately would have passed all three.
+
 **Rules.** Nearest can round an exact half upward or toward the even last digit.
 Largest remainder floors each share, then gives the missing units to the biggest
 fractional remainders. Choose “earlier label wins ties” only when that is how the
