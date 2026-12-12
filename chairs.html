@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How many chairs?</title>
+<style>
+:root {color-scheme:light dark; font: 110%/1.5 system-ui,sans-serif}
+body {max-width:42rem; margin:2rem auto; padding:0 1rem}
+h1 {font: bold 2.4rem Georgia,serif; margin-bottom:0}
+form {border-block:1px solid; padding-block:1rem}
+label {display:block; font-weight:600; margin-top:.75rem}
+input,select,button {font:inherit; max-width:100%; box-sizing:border-box; padding:.35em}
+button {margin-top:1rem}
+table {border-collapse:collapse; font-variant-numeric:tabular-nums}
+th,td {padding:.25em .6em; border-bottom:1px solid; text-align:right}
+#scroll {overflow:auto}
+</style>
+<main><h1>How many chairs?</h1>
+<p>Could 29 people have made this chart? Count one unweighted vote per person, with every choice shown. A possible tally is not a prediction.</p>
+<form id="search">
+<label for="ink">Printed percentages, in chart order</label>
+<input id="ink" value="24, 35, 41" required maxlength="500" aria-describedby="hint">
+<small id="hint">Separate with commas. Keep trailing zeros: 31 and 31.0 say different things.</small>
+<label for="minimum">Fewest possible voters</label>
+<input id="minimum" type="number" step="1" min="1" max="10000" value="1" required>
+<label for="capacity">Most possible voters</label>
+<input id="capacity" type="number" step="1" min="1" max="10000" value="30" required>
+<label for="rule">How the chart assigned percentages</label>
+<select id="rule"><option value="half-up">Nearest, ties up</option><option value="half-even">Nearest, ties to even</option>
+<option value="largest-remainder">Largest remainder, earlier label wins ties</option><option value="largest-remainder-any">Largest remainder, tie order unknown</option></select>
+<label for="other">Compare room sizes with</label>
+<select id="other"><option value="">No comparison — list tallies</option></select>
+<div><button>Find tallies</button> <button type="button" id="cancel" disabled>Cancel</button></div>
+</form>
+<p>To compare rules, choose a second rule. Each column gives one possible tally per room size; “No fit” means that rule admits none at that size.</p>
+<p id="status" role="status"></p><div id="scroll"></div>
+<noscript>Turn on JavaScript to calculate tallies locally.</noscript></main>
+<script type="text/plain" id="worker-code">
+// Display units are label-specific: "31" and "31.0" are different constraints.
+function parse(text) {
+  if (typeof text !== 'string' || !/^\d+(?:\.\d+)?$/u.test(text))
+    throw new TypeError('Expected a printed percentage such as "31" or "31.0"');
+  const [whole, fraction = ''] = text.split('.');
+  const scale = 100n * 10n ** BigInt(fraction.length);
+  const ink = BigInt(whole + fraction);
+  if (ink > scale) throw new RangeError('Percentage exceeds 100');
+  return {ink, scale};
+}
+
+// Convert an integer interval of products to counts, clipping at 0 and n first.
+function counts(lo, hi, divisor, n) {
+  return [(lo <= 0n ? 0n : (lo + divisor - 1n) / divisor),
+          (hi >= n * divisor ? n : hi / divisor)];
+}
+
+function bounds({ink, scale}, n, rule) {
+  if (rule.startsWith('largest-remainder'))
+    // A bar either keeps its floor or receives one extra unit. Exact shares
+    // cannot receive a unit: fewer units remain than there are nonzero remainders.
+    return counts((ink-1n)*n+1n, (ink+1n)*n-1n, scale, n);
+  const oddEven = rule === 'half-even' && ink % 2n === 1n;
+  const includeHigh = rule === 'half-even' && !oddEven;
+  return counts((2n*ink-1n)*n + BigInt(oddEven),
+                (2n*ink+1n)*n - BigInt(!includeHigh), 2n*scale, n);
+}
+
+// Enumerate feasible prefixes only. Each remaining sum fills a contiguous
+// interval, because every individual tally fills one. All arithmetic is exact.
+function* splits(ranges, total) {
+  const k = ranges.length, lo = Array(k+1).fill(0n), hi = lo.slice();
+  for (let i=k-1; i>=0; --i) {
+    const [a,b] = ranges[i];
+    if (a>b) return;
+    lo[i] = a + lo[i+1]; hi[i] = b + hi[i+1];
+  }
+  if (total < lo[0] || total > hi[0]) return;
+  const votes = Array(k);
+  function* walk(i, left) {
+    if (i===k) { yield votes.slice(); return; }
+    const [a,b] = ranges[i];
+    const first = a > left-hi[i+1] ? a : left-hi[i+1];
+    const last = b < left-lo[i+1] ? b : left-lo[i+1];
+    for (let x=first; x<=last; ++x) {
+      votes[i] = x;
+      yield* walk(i+1, left-x);
+    }
+  }
+  yield* walk(0, total);
+}
+
+// Higher remainder wins; earlier label wins an equal remainder. Encoding
+// priority as r*k + (k-1-i) makes the comparison strict even across ties.
+function awardsFit(labels, votes, n, unknownOrder) {
+  const k = BigInt(votes.length);
+  let weakestWinner = n*k, strongestLoser = -1n;
+  for (const [i,v] of votes.entries()) {
+    const {ink,scale} = labels[i], p = v*scale;
+    const priority = unknownOrder ? p%n : (p%n)*k + (k-1n-BigInt(i));
+    if (ink > p/n) {
+      if (priority < weakestWinner) weakestWinner = priority;
+    } else if (priority > strongestLoser) strongestLoser = priority;
+  }
+  return unknownOrder ? weakestWinner >= strongestLoser : weakestWinner > strongestLoser;
+}
+
+function* rooms(printed, {min = 1, max, rule = 'half-up', firstPerSize = false} = {}) {
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min<1 || min>max)
+    throw new RangeError('Expected an inclusive positive room-size range');
+  if (!['half-up','half-even','largest-remainder','largest-remainder-any'].includes(rule))
+    throw new RangeError('Unknown display rule');
+  if (!Array.isArray(printed) || !printed.length) throw new TypeError('Missing labels');
+  const labels = Array.from(printed, parse);
+  const apportioned = rule.startsWith('largest-remainder');
+  if (apportioned) {
+    if (!labels.every(l => l.scale === labels[0].scale))
+      throw new RangeError('Largest remainder needs one shared display unit');
+    if (labels.reduce((s,l) => s+l.ink, 0n) !== labels[0].scale) return;
+  }
+  for (let size=min; size<=max; ++size) {
+    const n = BigInt(size);
+    for (const votes of splits(labels.map(l => bounds(l,n,rule)), n))
+      if (!apportioned || awardsFit(labels,votes,n,rule === 'largest-remainder-any')) {
+        yield {size, votes:votes.map(Number)};
+        if (firstPerSize) break;
+      }
+  }
+}
+
+
+// Read one witness past the displayed rows. Exactly limit is still complete.
+function preview(labels, options, limit=50) {
+  if (!Number.isSafeInteger(limit) || limit<=0) throw new RangeError('Expected a positive preview limit');
+  const rows=[];
+  for(const row of rooms(labels,options)){
+    if(rows.length===limit) return {rows,more:true};
+    rows.push(row);
+  }
+  return {rows,more:false};
+}
+function caption({rows,more}) {
+  if(!rows.length) return 'No tally fits under these assumptions.';
+  if(more) return 'First '+rows.length+' tallies; at least one more fits.';
+  return rows.length===1 ? '1 possible tally.' : rows.length+' possible tallies.';
+}
+
+// Merge two complete, size-ordered witness streams, not two truncated previews.
+function compareRooms(labels, options, other, limit=50) {
+  if (!Number.isSafeInteger(limit) || limit<=0) throw new RangeError('Expected a positive preview limit');
+  const stream=rule=>rooms(labels,{...options,rule,firstPerSize:true});
+  const left=stream(options.rule), right=stream(other), rows=[];
+  let a=left.next().value, b=right.next().value;
+  while (a || b) {
+    if (rows.length===limit) return {rows,more:true};
+    const size=Math.min(a?.size ?? Infinity,b?.size ?? Infinity);
+    rows.push({size,left:a?.size===size?a.votes:null,right:b?.size===size?b.votes:null});
+    if (a?.size===size) a=left.next().value;
+    if (b?.size===size) b=right.next().value;
+  }
+  return {rows,more:false};
+}
+
+function comparisonCaption({rows,more}) {
+  if (!rows.length) return 'Neither rule fits any room in this range.';
+  return more ? 'First '+rows.length+' room sizes; more fit.' :
+    rows.length+' matching room size'+(rows.length===1?'':'s')+'.';
+}
+
+onmessage=({data})=>{
+  try {
+    if(data.other) {
+      const result=compareRooms(data.labels,data.options,data.other);
+      postMessage({rows:result.rows,caption:comparisonCaption(result)});return;
+    }
+    const result=preview(data.labels,data.options);
+    postMessage({rows:result.rows,caption:caption(result)});
+  } catch(e) {postMessage({error:e.message});}
+};
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+for(const o of $('rule').options) $('other').append(o.cloneNode(true));
+let worker;
+function stop() {
+  if(worker) worker.terminate();
+  worker=null; $('cancel').disabled=true;
+}
+function clear(message) {stop(); $('status').textContent=message; $('scroll').replaceChildren();}
+$('cancel').onclick=()=>clear('Search cancelled.');
+$('search').oninput=()=>clear('Inputs changed. Find tallies again.');
+$('search').onsubmit=e=>{
+  e.preventDefault(); clear('Searching…');
+  const labels=$('ink').value.split(',').map(s=>s.trim());
+  if(labels.length>32){clear('Enter at most 32 labels.');return;}
+  const options={min:$('minimum').valueAsNumber,max:$('capacity').valueAsNumber, rule:$('rule').value};
+  const other=$('other').value;
+  const titles=[$('rule').selectedOptions[0].text,$('other').selectedOptions[0].text];
+  const description=(options.min===options.max?'Exactly '+options.max+' voters':'Room sizes '+options.min+'–'+options.max)+'; '+(other?titles.join(' vs. '):titles[0])+'. ';
+  const url=URL.createObjectURL(new Blob([$('worker-code').textContent],{type:'text/javascript'}));
+  try { worker=new Worker(url); } catch { clear('This browser could not start the local calculator.'); return; }
+  finally { URL.revokeObjectURL(url); }
+  const active=worker;
+  worker.onerror=()=>{if(worker===active) clear('Local calculation failed.');};
+  worker.onmessage=({data})=>{
+    if(worker!==active) return;
+    if(data.error){clear(data.error);return;}
+    clear(description+data.caption);
+    if(!data.rows.length) return;
+    const table=document.createElement('table');
+    const header=table.createTHead().insertRow();
+    for(const title of ['Voters',...(other?titles:labels.map((v,i)=>'Choice '+(i+1)+' ('+v+'%)'))]){
+      const th=document.createElement('th');th.scope='col';th.textContent=title;header.append(th);
+    }
+    const body=table.createTBody();
+    for(const {size,votes,left,right} of data.rows){
+      const tr=body.insertRow();
+      const cells=other?[left,right].map(v=>v?v.join(', '):'No fit'):votes;
+      for(const value of [size,...cells]) tr.insertCell().textContent=value;
+    }
+    $('scroll').append(table);
+  };
+  $('cancel').disabled=false;
+  worker.postMessage({labels,options,other});
+};
+$('search').requestSubmit();
+</script></html>
