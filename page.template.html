@@ -12,17 +12,24 @@ button {margin-top:1rem}
 table {border-collapse:collapse; font-variant-numeric:tabular-nums}
 th,td {padding:.25em .6em; border-bottom:1px solid; text-align:right}
 #scroll {overflow:auto}
+#status {overflow-wrap:anywhere}
+td button {margin:0; white-space:nowrap}
 </style>
 <main><h1>How many chairs?</h1>
-<p>Could 29 people have made this chart? Count one unweighted vote per person, with every choice shown. A possible tally is not a prediction.</p>
+<p>Could 29 people have made this chart? Count one unweighted vote per person. By default, every choice is shown. A possible tally is not a prediction.</p>
 <form id="search">
 <label for="ink">Printed percentages, in chart order</label>
 <input id="ink" value="24, 35, 41" required maxlength="500" aria-describedby="hint">
 <small id="hint">Separate with commas. Keep trailing zeros: 31 and 31.0 say different things.</small>
-<label for="minimum">Fewest possible voters</label>
+<label><input id="hidden-bar" type="checkbox" aria-describedby="other-hint"> One unprinted “Other” bar</label>
+<small id="other-hint">The last count is all remaining votes; it may be zero. For largest remainder, use only if Other was one bar when the chart was rounded. No ranking is assumed.</small>
+<label><input id="exact" type="checkbox" aria-controls="one-size range-size"> Check one known headcount</label>
+<div id="one-size" hidden><label for="headcount">Number of voters</label>
+<input id="headcount" type="number" step="1" min="1" max="10000" value="30" required disabled></div>
+<div id="range-size"><label for="minimum">Fewest possible voters</label>
 <input id="minimum" type="number" step="1" min="1" max="10000" value="1" required>
 <label for="capacity">Most possible voters</label>
-<input id="capacity" type="number" step="1" min="1" max="10000" value="30" required>
+<input id="capacity" type="number" step="1" min="1" max="10000" value="30" required></div>
 <label for="rule">How the chart assigned percentages</label>
 <select id="rule"><option value="half-up">Nearest, ties up</option><option value="half-even">Nearest, ties to even</option>
 <option value="largest-remainder">Largest remainder, earlier label wins ties</option><option value="largest-remainder-any">Largest remainder, tie order unknown</option></select>
@@ -30,8 +37,9 @@ th,td {padding:.25em .6em; border-bottom:1px solid; text-align:right}
 <select id="other"><option value="">No comparison — list tallies</option></select>
 <div><button>Find tallies</button> <button type="button" id="cancel" disabled>Cancel</button></div>
 </form>
-<p>To compare rules, choose a second rule. Each column gives one possible tally per room size; “No fit” means that rule admits none at that size.</p>
-<p id="status" role="status"></p><div id="scroll"></div>
+<p>To compare rules, choose a second rule. Each column gives one possible tally per room size; “No fit” means that rule admits none at that size. For a range, a match means the same headcount, not necessarily the same votes. To check for the same votes, compare the rules at one exact headcount. Select a tally to inspect that size under its rule.</p>
+<button type="button" id="back" hidden>Back to comparison</button>
+<p id="status" role="status"></p><details id="receipt" hidden><summary>How the first tally prints this chart</summary><p id="allocation"></p></details><div id="scroll"></div>
 <noscript>Turn on JavaScript to calculate tallies locally.</noscript></main>
 <script type="text/plain" id="worker-code">
 /* WORKER */
@@ -40,22 +48,52 @@ th,td {padding:.25em .6em; border-bottom:1px solid; text-align:right}
 'use strict';
 const $=id=>document.getElementById(id);
 for(const o of $('rule').options) $('other').append(o.cloneNode(true));
-let worker;
+let worker, partial, saved;
+const fields=['ink','minimum','capacity','headcount','rule','other'];
+function useExact(on){
+  $('exact').checked=on;
+  $('one-size').hidden=$('headcount').disabled=!on;
+  $('range-size').hidden=$('minimum').disabled=$('capacity').disabled=on;
+}
+$('exact').oninput=()=>useExact($('exact').checked);
+function inspect(button,size,rule) {
+  saved={values:fields.map(id=>$(id).value),hidden:$('hidden-bar').checked,exact:$('exact').checked,
+    table:$('scroll').firstChild, button,
+    status:(worker?'Search stopped to inspect a tally. ':'')+$('status').textContent};
+  useExact(true); $('headcount').value=size;
+  $('rule').value=rule; $('other').value='';
+  $('back').hidden=false;
+  $('search').requestSubmit();
+  $('back').focus();
+}
+$('back').onclick=()=>{
+  stop(); $('receipt').hidden=true; $('receipt').open=false;
+  fields.forEach((id,i)=>$(id).value=saved.values[i]);
+  $('hidden-bar').checked=saved.hidden; useExact(saved.exact);
+  $('scroll').replaceChildren(saved.table);
+  $('status').textContent=saved.status;
+  $('back').hidden=true; saved.button.focus(); saved=null;
+};
 function stop() {
   if(worker) worker.terminate();
   worker=null; $('cancel').disabled=true;
 }
-function clear(message) {stop(); $('status').textContent=message; $('scroll').replaceChildren();}
-$('cancel').onclick=()=>clear('Search cancelled.');
+function clear(message) {$('receipt').hidden=true; $('receipt').open=false; stop(); partial=null; $('status').textContent=message; $('scroll').replaceChildren();}
+$('cancel').onclick=()=>{
+  stop();
+  $('status').textContent=partial?'Search cancelled. '+partial:'Search cancelled.';
+};
 $('search').oninput=()=>clear('Inputs changed. Find tallies again.');
 $('search').onsubmit=e=>{
   e.preventDefault(); clear('Searching…');
   const labels=$('ink').value.split(',').map(s=>s.trim());
   if(labels.length>32){clear('Enter at most 32 labels.');return;}
-  const options={min:$('minimum').valueAsNumber,max:$('capacity').valueAsNumber, rule:$('rule').value};
+  const exact=$('exact').checked;
+  const options={min:$(exact?'headcount':'minimum').valueAsNumber,max:$(exact?'headcount':'capacity').valueAsNumber, rule:$('rule').value, otherBar:$('hidden-bar').checked};
   const other=$('other').value;
+  if(other){saved=null; $('back').hidden=true;}
   const titles=[$('rule').selectedOptions[0].text,$('other').selectedOptions[0].text];
-  const description=(options.min===options.max?'Exactly '+options.max+' voters':'Room sizes '+options.min+'–'+options.max)+'; '+(other?titles.join(' vs. '):titles[0])+'. ';
+  const description=(options.min===options.max?'Exactly '+options.max+(options.max===1?' voter':' voters'):'Room sizes '+options.min+'–'+options.max)+'; '+(other?titles.join(' vs. '):titles[0])+'. '+(options.otherBar?'Other is the last count. Its missing label can admit more tallies. ':'');
   const url=URL.createObjectURL(new Blob([$('worker-code').textContent],{type:'text/javascript'}));
   try { worker=new Worker(url); } catch { clear('This browser could not start the local calculator.'); return; }
   finally { URL.revokeObjectURL(url); }
@@ -64,20 +102,37 @@ $('search').onsubmit=e=>{
   worker.onmessage=({data})=>{
     if(worker!==active) return;
     if(data.error){clear(data.error);return;}
-    clear(description+data.caption);
+    if(data.through!==undefined) {
+      partial=description+'Checked through '+data.through+(data.through===1?' voter':' voters')+'; no result reported beyond that size.';
+      $('status').textContent=partial;
+    } else {stop(); $('status').textContent=description+data.caption;}
+    if(data.receipt){$('allocation').textContent=data.receipt;$('receipt').hidden=false;}
     if(!data.rows.length) return;
-    const table=document.createElement('table');
-    const header=table.createTHead().insertRow();
-    for(const title of ['Voters',...(other?titles:labels.map((v,i)=>'Choice '+(i+1)+' ('+v+'%)'))]){
-      const th=document.createElement('th');th.scope='col';th.textContent=title;header.append(th);
+    let table=$('scroll').firstChild;
+    if(!table){
+      table=document.createElement('table');
+      table.setAttribute('aria-label',other?'Room sizes by rounding rule':'Possible vote tallies');
+      const header=table.createTHead().insertRow();
+      for(const title of ['Voters',...(other?titles:[...labels.map((v,i)=>'Choice '+(i+1)+' ('+v+'%)'),...(options.otherBar?['Other (unprinted)']:[])])]){
+        const th=document.createElement('th');th.scope='col';th.textContent=title;header.append(th);
+      }
+      table.createTBody(); $('scroll').append(table);
     }
-    const body=table.createTBody();
-    for(const {size,votes,left,right} of data.rows){
+    const body=table.tBodies[0];
+    for(const {size,votes,left,right} of data.rows.slice(body.rows.length)){
       const tr=body.insertRow();
-      const cells=other?[left,right].map(v=>v?v.join(', '):'No fit'):votes;
-      for(const value of [size,...cells]) tr.insertCell().textContent=value;
+      tr.insertCell().textContent=size;
+      if(!other){for(const v of votes) tr.insertCell().textContent=v; continue;}
+      [left,right].forEach((v,i)=>{
+        const cell=tr.insertCell();
+        if(!v){cell.textContent='No fit';return;}
+        const button=document.createElement('button');
+        button.type='button'; button.textContent=v.join(', ');
+        button.setAttribute('aria-label','Inspect '+v.join(', ')+': '+size+(size===1?' voter, ':' voters, ')+titles[i]);
+        button.onclick=()=>inspect(button,size,i?other:options.rule);
+        cell.append(button);
+      });
     }
-    $('scroll').append(table);
   };
   $('cancel').disabled=false;
   worker.postMessage({labels,options,other});
