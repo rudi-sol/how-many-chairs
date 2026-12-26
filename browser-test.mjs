@@ -16,6 +16,28 @@ try {
   };
   await status('1 possible tally.');
   assert.deepEqual(await rows.first().locator('td').allTextContents(),['17','4','6','7']);
+  // Follow the README from a fresh page using only the keyboard.
+  const key=k=>page.keyboard.press(k);
+  const tabTo=async id=>{
+    await key('Tab');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),id);
+  };
+  const replace=async value=>{await key('ControlOrMeta+a'); await page.keyboard.type(value);};
+  await tabTo('ink'); await replace('14,14,72');
+  await tabTo('hidden-bar'); await tabTo('exact'); await key('Space');
+  await tabTo('headcount'); await replace('69'); await key('Enter');
+  await status('The printed choices need at least 70 votes, but only 69 were cast.');
+  assert.equal(await rows.count(),0);
+  await key('Shift+Tab'); await key('Shift+Tab'); await key('Shift+Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'ink');
+  await replace('14,14'); await tabTo('hidden-bar'); await key('Space');
+  await tabTo('exact'); await tabTo('headcount'); await key('Enter');
+  await status('1 possible tally.');
+  assert.deepEqual(await rows.first().locator('td').allTextContents(),['69','10','10','49']);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.goto('about:blank');
+  await page.goto(new URL('./chairs.html',import.meta.url).href);
+  await status('1 possible tally.');
   await page.selectOption('#other','largest-remainder');
   await page.locator('#other').press('Tab'); await page.keyboard.press('Enter');
   await status('2 matching room sizes.');

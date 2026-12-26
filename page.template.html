@@ -16,15 +16,15 @@ th,td {padding:.25em .6em; border-bottom:1px solid; text-align:right}
 td button {margin:0; white-space:nowrap}
 </style>
 <main><h1>How many chairs?</h1>
-<p>Could 29 people have made this chart? Count one unweighted vote per person. By default, every choice is shown. A possible tally is not a prediction.</p>
+<p>Did everyone who answered <strong>this question</strong> count once, with equal weight, in exactly one category? If so, try the printed percentages below. A fit shows possible counts, not the counts the report actually used.</p>
 <form id="search">
 <label for="ink">Printed percentages, in chart order</label>
 <input id="ink" value="24, 35, 41" required maxlength="500" aria-describedby="hint">
 <small id="hint">Separate with commas. Keep trailing zeros: 31 and 31.0 say different things.</small>
 <label><input id="hidden-bar" type="checkbox" aria-describedby="other-hint"> One unprinted “Other” bar</label>
-<small id="other-hint">The last count is all remaining votes; it may be zero. For largest remainder, use only if Other was one bar when the chart was rounded. No ranking is assumed.</small>
+<small id="other-hint">Enter only the printed labels; don’t subtract them from 100 to fill the gap. The last count is all remaining votes; it may be zero. For largest remainder, use only if Other was one bar when the chart was rounded. No ranking is assumed.</small>
 <label><input id="exact" type="checkbox" aria-controls="one-size range-size"> Check one known headcount</label>
-<div id="one-size" hidden><label for="headcount">Number of voters</label>
+<div id="one-size" hidden><label for="headcount">People who answered this question</label>
 <input id="headcount" type="number" step="1" min="1" max="10000" value="30" required disabled></div>
 <div id="range-size"><label for="minimum">Fewest possible voters</label>
 <input id="minimum" type="number" step="1" min="1" max="10000" value="1" required>
